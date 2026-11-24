@@ -3,6 +3,10 @@
   "main": "src/worker.js",
   "compatibility_date": "2026-11-01",
   "compatibility_flags": ["nodejs_compat"],
+  "routes": [
+    { "pattern": "exoticcalm.com.ua", "custom_domain": true },
+    { "pattern": "www.exoticcalm.com.ua", "custom_domain": true }
+  ],
   "assets": {
     "directory": "./",
     "binding": "ASSETS",
