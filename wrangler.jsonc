@@ -13,11 +13,18 @@
     "not_found_handling": "404-page",
     "run_worker_first": ["/api/*", "/pay/*", "/v/*"]
   },
+  "vars": {
+    "WFP_MERCHANT": "education_confilcts_orgm_org_ua",
+    "WFP_DOMAIN": "exoticcalm.com.ua"
+  },
+  "kv_namespaces": [{ "binding": "ORDERS", "id": "b5b3f877bacd4d8cb1fd9e353c2aa618" }],
   "env": {
     // Тестова версія: npx wrangler deploy --env dev
-    // Оплата через тестового мерчанта WayForPay — гроші не списуються
+    // Оплата через тестового мерчанта WayForPay — платити лише тестовими картками,
+    // з реальної картки гроші списуються
     "dev": {
       "name": "exoticcalm-dev",
+      "routes": [], // інакше dev забере собі прод-домени
       "assets": {
         "directory": "./",
         "binding": "ASSETS",
