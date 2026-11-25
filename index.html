@@ -593,19 +593,7 @@
   .co-err { display: none; font-style: normal; font-size: 12px; color: #c0475d; margin-top: 5px; }
   .co-field.bad input { border-color: #d9788a; }
   .co-field.bad .co-err, .co-form.bad-agree .co-err-agree { display: block; }
-  .co-methods { border: 0; margin: 20px 0 16px; display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
-  .co-methods legend { font-size: 13px; font-weight: 600; margin-bottom: 8px; }
-  .co-methods label { cursor: pointer; }
-  .co-methods input { position: absolute; opacity: 0; pointer-events: none; }
-  .co-methods label span {
-    display: block; height: 100%; padding: 12px 14px; border-radius: 14px; background: var(--white); box-shadow: inset 0 0 0 1px var(--line);
-    transition: box-shadow .2s, background .2s;
-  }
-  .co-methods b { display: block; font-size: 14px; }
-  .co-methods small { font-size: 12px; color: var(--muted); }
-  .co-methods input:checked + span { background: var(--blush); box-shadow: inset 0 0 0 2px var(--rose-deep); }
-  .co-methods input:focus-visible + span { box-shadow: inset 0 0 0 2px var(--rose-deep), 0 0 0 4px rgba(233,165,176,.3); }
-  .co-agree { display: flex; gap: 10px; align-items: flex-start; font-size: 13px; color: var(--plum-soft); line-height: 1.45; cursor: pointer; }
+  .co-agree { margin-top: 20px; display: flex; gap: 10px; align-items: flex-start; font-size: 13px; color: var(--plum-soft); line-height: 1.45; cursor: pointer; }
   .co-agree input { flex: none; width: 18px; height: 18px; margin-top: 1px; accent-color: var(--rose-deep); }
   .co-agree a { color: var(--rose-deep); }
   .co-pay { width: 100%; justify-content: center; margin-top: 20px; }
@@ -1256,12 +1244,6 @@
           <em class="co-err">Потрібен, щоб надіслати доступ</em>
         </label>
 
-        <fieldset class="co-methods">
-          <legend>Спосіб оплати</legend>
-          <label><input type="radio" name="method" value="card" checked><span><b>Карткою</b><small>Visa · Mastercard</small></span></label>
-          <label><input type="radio" name="method" value="wallet"><span><b>Apple Pay / Google Pay</b><small>в один дотик</small></span></label>
-        </fieldset>
-
         <label class="co-agree">
           <input type="checkbox" name="agree" required>
           <span>Погоджуюсь з <a href="#" target="_blank">публічною офертою</a> та <a href="#" target="_blank">політикою конфіденційності</a></span>
@@ -1269,7 +1251,7 @@
         <em class="co-err co-err-agree">Потрібна твоя згода</em>
 
         <button class="btn co-pay" type="submit"><span class="co-pay-label">Оплатити 449 грн</span> <span class="arrow">→</span></button>
-        <p class="co-secure">🔒 Дані картки вводяться на захищеній сторінці платіжного сервісу</p>
+        <p class="co-secure">🔒 Картка, Apple Pay чи Google Pay — на захищеній сторінці WayForPay</p>
       </form>
 
       <div class="co-done" id="coDone" hidden>
@@ -1583,7 +1565,7 @@
     const order = {
       product: PAYMENT.product, amount: PAYMENT.amount, currency: PAYMENT.currency,
       name: f.name.value.trim(), email: f.email.value.trim(), telegram: f.telegram.value.trim(),
-      method: f.method.value, createdAt: new Date().toISOString()
+      createdAt: new Date().toISOString()
     };
     const btn = coForm.querySelector('.co-pay');
     btn.disabled = true; btn.classList.add('loading');
