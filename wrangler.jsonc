@@ -11,11 +11,14 @@
     "directory": "./",
     "binding": "ASSETS",
     "not_found_handling": "404-page",
-    "run_worker_first": ["/api/*", "/pay/*", "/v/*"]
+    // Поки сайт закритий (secret SITE_LOCK), воркер має бачити кожен запит, а не лише API
+    "run_worker_first": true
   },
   "vars": {
     "WFP_MERCHANT": "education_confilcts_orgm_org_ua",
-    "WFP_DOMAIN": "exoticcalm.com.ua"
+    "WFP_DOMAIN": "exoticcalm.com.ua",
+    // Тимчасово: тестова оплата 1 грн. Прибрати перед запуском — повернеться ціна з worker.js
+    "PRICE": "1"
   },
   "kv_namespaces": [{ "binding": "ORDERS", "id": "b5b3f877bacd4d8cb1fd9e353c2aa618" }],
   "env": {

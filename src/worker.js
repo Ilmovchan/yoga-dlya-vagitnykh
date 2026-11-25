@@ -2,16 +2,21 @@
 //   POST /api/checkout              → створює замовлення, повертає підписану форму WayForPay
 //   POST /pay/wayforpay/return      → WayForPay повертає сюди покупця після оплати
 //   POST /api/wayforpay/callback    → WayForPay підтверджує оплату (server-to-server)
-// Налаштування: vars WFP_MERCHANT, WFP_DOMAIN?, ENV_LABEL?; secrets WFP_SECRET, TG_BOT_TOKEN?, TG_CHAT_ID?; KV ORDERS.
+// Налаштування: vars WFP_MERCHANT, WFP_DOMAIN?, ENV_LABEL?, PRICE?; secrets WFP_SECRET, TG_BOT_TOKEN?, TG_CHAT_ID?, SITE_LOCK?; KV ORDERS.
 import { createHmac } from 'node:crypto';
 
 const PRODUCT = { name: 'Йога для вагітних — онлайн-курс', price: 449, currency: 'UAH' };
 const WFP_PAY_URL = 'https://secure.wayforpay.com/pay';
 const ORDER_TTL = 60 * 60 * 24 * 180; // зберігаємо замовлення пів року
+const WFP_PATHS = ['/pay/wayforpay/return', '/api/wayforpay/callback']; // сюди стукає WayForPay — завжди відкриті
 
 export default {
   async fetch(req, env, ctx) {
     const url = new URL(req.url);
+    if (env.SITE_LOCK && !WFP_PATHS.includes(url.pathname)) {
+      const locked = siteLock(req, env, url);
+      if (locked) return locked;
+    }
     if (url.pathname === '/api/checkout' && req.method === 'POST') return checkout(req, env, url);
     if (url.pathname === '/pay/wayforpay/return') return paymentReturn(req, env);
     if (url.pathname === '/api/wayforpay/callback' && req.method === 'POST') return callback(req, env);
@@ -19,6 +24,28 @@ export default {
     return env.ASSETS.fetch(req);
   }
 };
+
+// Поки сайт не запущено, його бачить лише власник: /?access=<SITE_LOCK> ставить cookie на 30 днів,
+// решта відвідувачів отримує заглушку.
+function siteLock(req, env, url) {
+  const token = createHmac('sha256', env.SITE_LOCK).update('site-access').digest('hex');
+  if (url.searchParams.get('access') === env.SITE_LOCK) {
+    url.searchParams.delete('access');
+    return new Response(null, { status: 303, headers: {
+      Location: url.pathname + url.search,
+      'Set-Cookie': `ec_access=${token}; Max-Age=${60 * 60 * 24 * 30}; Path=/; HttpOnly; Secure; SameSite=Lax`
+    } });
+  }
+  if ((req.headers.get('Cookie') ?? '').split(/;\s*/).includes(`ec_access=${token}`)) return null;
+  return new Response(LOCKED_PAGE, { status: 503, headers: {
+    'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'X-Robots-Tag': 'noindex, nofollow'
+  } });
+}
+
+const LOCKED_PAGE = `<!doctype html><html lang="uk"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>Екзотичний спокій</title>
+<body style="margin:0;min-height:100vh;display:grid;place-items:center;background:#f8f2ee;color:#4a2b37;font:18px/1.5 Georgia,serif;text-align:center;padding:16px">
+<div><h1 style="font-weight:400;margin:0 0 8px">Екзотичний спокій</h1><p style="margin:0">Сайт скоро відкриється</p></div>`;
 
 // Статичні файли Workers не віддають Range (206), а без нього відео стартує повільно,
 // не перемотується, а Safari на iOS може взагалі не відтворити. Тому відео йдуть через /v/<файл>
@@ -94,6 +121,7 @@ async function checkout(req, env, url) {
   const orderReference = `EC-${Date.now().toString(36)}-${crypto.randomUUID().slice(0, 6)}`.toUpperCase();
   const orderDate = Math.floor(Date.now() / 1000);
   const merchantDomainName = env.WFP_DOMAIN || url.hostname;
+  const price = Number(env.PRICE) || PRODUCT.price;
 
   const fields = {
     merchantAccount: env.WFP_MERCHANT,
@@ -101,11 +129,11 @@ async function checkout(req, env, url) {
     merchantDomainName,
     orderReference,
     orderDate,
-    amount: PRODUCT.price,
+    amount: price,
     currency: PRODUCT.currency,
     productName: [PRODUCT.name],
     productCount: [1],
-    productPrice: [PRODUCT.price],
+    productPrice: [price],
     clientFirstName: name,
     clientEmail: email,
     language: 'UA',
@@ -113,12 +141,12 @@ async function checkout(req, env, url) {
     serviceUrl: `${url.origin}/api/wayforpay/callback`
   };
   fields.merchantSignature = sign(env.WFP_SECRET, [
-    fields.merchantAccount, merchantDomainName, orderReference, orderDate, PRODUCT.price, PRODUCT.currency,
+    fields.merchantAccount, merchantDomainName, orderReference, orderDate, price, PRODUCT.currency,
     ...fields.productName, ...fields.productCount, ...fields.productPrice
   ]);
 
   await env.ORDERS?.put(orderReference, JSON.stringify({
-    orderReference, name, email, telegram, amount: PRODUCT.price, currency: PRODUCT.currency,
+    orderReference, name, email, telegram, amount: price, currency: PRODUCT.currency,
     status: 'Created', createdAt: new Date().toISOString()
   }), { expirationTtl: ORDER_TTL });
 
