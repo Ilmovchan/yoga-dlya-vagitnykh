@@ -2,26 +2,40 @@
 //   POST /api/checkout              → створює замовлення, повертає підписану форму WayForPay
 //   POST /pay/wayforpay/return      → WayForPay повертає сюди покупця після оплати
 //   POST /api/wayforpay/callback    → WayForPay підтверджує оплату (server-to-server)
-// Налаштування: vars WFP_MERCHANT, WFP_DOMAIN?, ENV_LABEL?, PRICE?, TG_CHAT_ID?; secrets WFP_SECRET, TG_BOT_TOKEN?, SITE_LOCK?; KV ORDERS.
+//   GET  /api/order/<ref>           → статус замовлення і особисте посилання в групу курсу
+//   POST /api/tg/webhook            → Telegram повідомляє, хто увійшов у групу курсу за посиланням
+//   POST /api/tg/setup              → реєструє вебхук у Telegram і перевіряє права бота
+//   cron щодня                      → видаляє з групи тих, у кого закінчився рік доступу
+// Налаштування: vars WFP_MERCHANT, WFP_DOMAIN?, ENV_LABEL?, PRICE?, TG_CHAT_ID?, TG_COURSE_CHAT_ID?;
+//   secrets WFP_SECRET, TG_BOT_TOKEN?, SITE_LOCK?; KV ORDERS.
 import { createHmac } from 'node:crypto';
 
 const PRODUCT = { name: 'Йога для вагітних — онлайн-курс', price: 449, currency: 'UAH' };
 const WFP_PAY_URL = 'https://secure.wayforpay.com/pay';
-const ORDER_TTL = 60 * 60 * 24 * 180; // зберігаємо замовлення пів року
-const WFP_PATHS = ['/pay/wayforpay/return', '/api/wayforpay/callback']; // сюди стукає WayForPay — завжди відкриті
+const DAY = 60 * 60 * 24;
+const ACCESS_DAYS = 365;
+const ORDER_TTL = DAY * (ACCESS_DAYS + 35); // замовлення живе трохи довше за доступ
+// сюди стукають WayForPay і Telegram — завжди відкриті
+const OPEN_PATHS = ['/pay/wayforpay/return', '/api/wayforpay/callback', '/api/tg/webhook'];
 
 export default {
   async fetch(req, env, ctx) {
     const url = new URL(req.url);
-    if (env.SITE_LOCK && !WFP_PATHS.includes(url.pathname)) {
+    if (env.SITE_LOCK && !OPEN_PATHS.includes(url.pathname)) {
       const locked = siteLock(req, env, url);
       if (locked) return locked;
     }
     if (url.pathname === '/api/checkout' && req.method === 'POST') return checkout(req, env, url);
     if (url.pathname === '/pay/wayforpay/return') return paymentReturn(req, env);
     if (url.pathname === '/api/wayforpay/callback' && req.method === 'POST') return callback(req, env);
+    if (url.pathname.startsWith('/api/order/') && req.method === 'GET') return orderStatus(env, url.pathname.slice(11));
+    if (url.pathname === '/api/tg/webhook' && req.method === 'POST') return tgWebhook(req, env);
+    if (url.pathname === '/api/tg/setup' && req.method === 'POST') return tgSetup(env, url);
     if (/^\/v\/[\w.-]+\.mp4$/.test(url.pathname)) return video(req, env, '/assets/' + url.pathname.slice(3));
     return env.ASSETS.fetch(req);
+  },
+  async scheduled(event, env, ctx) {
+    ctx.waitUntil(removeExpired(env));
   }
 };
 
@@ -117,6 +131,10 @@ async function checkout(req, env, url) {
   try { body = await req.json(); } catch { return json({ error: 'bad_request' }, 400); }
   const name = clean(body.name), email = clean(body.email), telegram = clean(body.telegram);
   if (name.length < 2 || !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email) || telegram.length < 4) return json({ error: 'invalid_fields' }, 400);
+  // Курс уже оплачено з цим email чи Telegram — попереджаємо, але даємо оплатити (напр., подарунок)
+  if (!body.force && (await Promise.all(paidKeys(email, telegram).map(k => env.ORDERS?.get(k)))).some(Boolean)) {
+    return json({ error: 'already_paid' }, 409);
+  }
 
   const orderReference = `EC-${Date.now().toString(36)}-${crypto.randomUUID().slice(0, 6)}`.toUpperCase();
   const orderDate = Math.floor(Date.now() / 1000);
@@ -163,13 +181,24 @@ const resultOf = status =>
   ['Pending', 'InProcessing', 'WaitingAuthComplete', 'Created'].includes(status) ? 'pending' : 'fail';
 
 async function paymentReturn(req, env) {
-  let status;
+  let status, ref;
   if (req.method === 'POST') {
     const d = Object.fromEntries(await req.formData());
     if (validResponse(env, d)) status = d.transactionStatus;
     else if (d.orderReference) status = JSON.parse(await env.ORDERS?.get(d.orderReference) ?? 'null')?.status;
+    ref = d.orderReference;
   }
-  return Response.redirect(new URL(`/?payment=${resultOf(status)}`, req.url), 303);
+  // Номер замовлення лишається в адресі: після оновлення сторінки посилання в групу не зникне
+  const order = /^EC-[\w-]+$/.test(ref ?? '') ? `&order=${ref}` : '';
+  return Response.redirect(new URL(`/?payment=${resultOf(status)}${order}`, req.url), 303);
+}
+
+// Номер замовлення випадковий і відомий лише покупцю, тож віддаємо за ним посилання без логіну
+async function orderStatus(env, ref) {
+  const order = JSON.parse(await env.ORDERS?.get(ref) ?? 'null');
+  if (!order) return json({ error: 'not_found' }, 404);
+  const result = resultOf(order.status);
+  return json({ result, name: order.name, inviteLink: result === 'success' ? order.inviteLink ?? null : null });
 }
 
 async function callback(req, env) {
@@ -185,7 +214,16 @@ async function callback(req, env) {
   if (firstApproval) {
     order.paidAt = order.updatedAt;
     order.paymentEmail = d.email; order.paymentPhone = d.phone;
-    await notifyTelegram(env, order, d);
+    // Одноразове посилання: за ним увійде лише одна людина, переслати його подрузі марно.
+    // Ім'я посилання = номер замовлення — так вебхук дізнається, чий це вступ.
+    if (env.TG_COURSE_CHAT_ID) {
+      const link = await tg(env, 'createChatInviteLink', { chat_id: env.TG_COURSE_CHAT_ID, name: d.orderReference, member_limit: 1 });
+      order.inviteLink = link?.invite_link;
+    }
+    const keys = paidKeys(order.email ?? d.email, order.telegram);
+    const repeat = (await Promise.all(keys.map(k => env.ORDERS?.get(k)))).find(ref => ref && ref !== d.orderReference);
+    await Promise.all(keys.map(k => env.ORDERS?.put(k, d.orderReference, { expirationTtl: DAY * ACCESS_DAYS })));
+    await notifyTelegram(env, order, d, repeat);
   }
   await env.ORDERS?.put(d.orderReference, JSON.stringify(order), { expirationTtl: ORDER_TTL });
 
@@ -193,18 +231,100 @@ async function callback(req, env) {
   return json({ orderReference: d.orderReference, status: 'accept', time, signature: sign(env.WFP_SECRET, [d.orderReference, 'accept', time]) });
 }
 
-async function notifyTelegram(env, order, d) {
-  const text = [
+// Ключі «вже оплачено» за email і Telegram (нік без @ і регістру, телефон — лише цифри)
+function paidKeys(email, telegram) {
+  const tgId = String(telegram ?? '').trim().toLowerCase().replace(/^@/, '').replace(/^\+?[\d\s()-]{7,}$/, p => p.replace(/\D/g, ''));
+  return [email && `paid:email:${String(email).trim().toLowerCase()}`, tgId && `paid:tg:${tgId}`].filter(Boolean);
+}
+
+async function notifyTelegram(env, order, d, repeat) {
+  await sendToAdmins(env, [
     `${env.ENV_LABEL ? `[${env.ENV_LABEL}] ` : ''}💰 Нова оплата — ${d.amount} ${d.currency}`,
+    repeat ? `⚠️ Повторна оплата: цей email або Telegram уже оплачував (${repeat}). Можливо, треба повернути кошти.` : null,
     `Ім’я: ${order.name ?? '—'}`,
     `Telegram: ${order.telegram ?? '—'}`,
     `Email: ${order.email ?? d.email ?? '—'}`,
     d.phone ? `Телефон: ${d.phone}` : null,
-    `Замовлення: ${d.orderReference}`
-  ].filter(Boolean).join('\n');
+    `Замовлення: ${d.orderReference}`,
+    order.inviteLink ? `Посилання в групу: ${order.inviteLink}` : env.TG_COURSE_CHAT_ID ? '❗️ Не вдалося створити посилання в групу — додайте людину вручну' : null
+  ]);
+}
+
+async function sendToAdmins(env, lines) {
+  const text = lines.filter(Boolean).join('\n');
   if (!env.TG_BOT_TOKEN || !env.TG_CHAT_ID) { console.log('[telegram not configured]', text); return; }
-  await fetch(`https://api.telegram.org/bot${env.TG_BOT_TOKEN}/sendMessage`, {
-    method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ chat_id: env.TG_CHAT_ID, text })
-  }).catch(e => console.log('[telegram error]', e));
+  await tg(env, 'sendMessage', { chat_id: env.TG_CHAT_ID, text, link_preview_options: { is_disabled: true } });
+}
+
+async function tg(env, method, params) {
+  if (!env.TG_BOT_TOKEN) return null;
+  try {
+    const res = await fetch(`https://api.telegram.org/bot${env.TG_BOT_TOKEN}/${method}`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(params)
+    });
+    const data = await res.json();
+    if (!data.ok) console.log(`[telegram ${method}]`, data.description);
+    return data.ok ? data.result : null;
+  } catch (e) { console.log(`[telegram ${method} error]`, e); return null; }
+}
+
+// Telegram підписує запити на вебхук цим ключем — чужі запити відкидаємо
+const webhookSecret = env => createHmac('sha256', env.TG_BOT_TOKEN).update('webhook').digest('hex');
+
+async function tgSetup(env, url) {
+  if (!env.TG_BOT_TOKEN) return json({ error: 'no_bot_token' }, 503);
+  const webhook = await tg(env, 'setWebhook', {
+    url: `${url.origin}/api/tg/webhook`, secret_token: webhookSecret(env), allowed_updates: ['chat_member']
+  });
+  const bot = await tg(env, 'getMe', {});
+  const course = env.TG_COURSE_CHAT_ID && bot && await tg(env, 'getChatMember', { chat_id: env.TG_COURSE_CHAT_ID, user_id: bot.id });
+  const admins = env.TG_CHAT_ID && await tg(env, 'getChat', { chat_id: env.TG_CHAT_ID });
+  return json({
+    webhook: Boolean(webhook), bot: bot?.username,
+    courseGroup: course ? { status: course.status, canInvite: course.can_invite_users, canBan: course.can_restrict_members } : null,
+    paymentsGroup: admins?.title ?? null
+  });
+}
+
+// Людина увійшла в групу курсу за особистим посиланням → запам'ятовуємо її Telegram-акаунт і дату кінця доступу
+async function tgWebhook(req, env) {
+  if (!env.TG_BOT_TOKEN || req.headers.get('X-Telegram-Bot-Api-Secret-Token') !== webhookSecret(env)) return new Response('forbidden', { status: 403 });
+  const u = (await req.json().catch(() => null))?.chat_member;
+  const ref = u?.invite_link?.name;
+  if (!u || String(u.chat.id) !== String(env.TG_COURSE_CHAT_ID) || u.new_chat_member?.status !== 'member' || !/^EC-/.test(ref ?? '')) return json({ ok: true });
+
+  const user = u.new_chat_member.user;
+  const order = JSON.parse(await env.ORDERS?.get(ref) ?? 'null');
+  if (!order || order.tgUserId) return json({ ok: true });
+  const until = new Date(new Date(order.paidAt ?? Date.now()).getTime() + DAY * 1000 * ACCESS_DAYS);
+  Object.assign(order, { tgUserId: user.id, tgUsername: user.username ?? null, joinedAt: new Date().toISOString(), accessUntil: until.toISOString() });
+  await env.ORDERS?.put(ref, JSON.stringify(order), { expirationTtl: ORDER_TTL });
+  await env.ORDERS?.put(`member:${user.id}`, JSON.stringify({ ref, name: order.name, until: order.accessUntil }), { expirationTtl: ORDER_TTL });
+  await sendToAdmins(env, [
+    `✅ ${order.name ?? 'Покупець'} приєднався до групи курсу`,
+    `Telegram: ${user.username ? '@' + user.username : [user.first_name, user.last_name].filter(Boolean).join(' ')}`,
+    `Доступ до: ${until.toLocaleDateString('uk-UA', { timeZone: 'Europe/Kyiv' })}`,
+    `Замовлення: ${ref}`
+  ]);
+  return json({ ok: true });
+}
+
+// Рік минув → прибираємо з групи (ban+unban = просто вигнати, повернутися зможе після нової оплати)
+async function removeExpired(env) {
+  if (!env.ORDERS || !env.TG_COURSE_CHAT_ID) return;
+  let cursor;
+  do {
+    const page = await env.ORDERS.list({ prefix: 'member:', cursor });
+    for (const { name: key } of page.keys) {
+      const m = JSON.parse(await env.ORDERS.get(key) ?? 'null');
+      if (!m || new Date(m.until) > new Date()) continue;
+      const userId = Number(key.slice(7));
+      const removed = await tg(env, 'banChatMember', { chat_id: env.TG_COURSE_CHAT_ID, user_id: userId });
+      await tg(env, 'unbanChatMember', { chat_id: env.TG_COURSE_CHAT_ID, user_id: userId, only_if_banned: true });
+      if (!removed) continue; // спробуємо завтра
+      await env.ORDERS.delete(key);
+      await sendToAdmins(env, [`⏳ Рік доступу минув — ${m.name ?? 'покупця'} видалено з групи курсу`, `Замовлення: ${m.ref}`]);
+    }
+    cursor = page.list_complete ? null : page.cursor;
+  } while (cursor);
 }

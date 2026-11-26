@@ -604,6 +604,9 @@
   .co-done[hidden], .co-form[hidden], .co-done .btn[hidden] { display: none; }
   .co-done img { width: 90px; margin-bottom: 16px; }
   .co-done .btn + .btn { margin-top: 12px; }
+  .co-warn { margin: 16px 0 0; font-size: 13px; line-height: 1.45; padding: 10px 14px; border-radius: 12px; background: var(--blush); color: var(--plum); }
+  .co-warn[hidden] { display: none; }
+  .co-warn a { color: var(--rose-deep); }
   .co-done p { color: var(--plum-soft); max-width: 34ch; margin: 8px 0 18px; }
   .co-done .co-demo { font-size: 13px; padding: 10px 14px; border-radius: 12px; background: var(--blush); color: var(--plum); }
   @media (max-width: 760px) {
@@ -1227,7 +1230,7 @@
     <div class="co-main">
       <form class="co-form" id="coForm" novalidate>
         <h2 id="coTitle">Оформлення <em>доступу</em></h2>
-        <p class="co-sub">Після оплати доступ до уроків прийде в Telegram.</p>
+        <p class="co-sub">Уроки — у закритій Telegram-групі. Посилання на неї отримаєш одразу після оплати.</p>
 
         <label class="co-field">
           <span>Ім’я</span>
@@ -1251,6 +1254,7 @@
         </label>
         <em class="co-err co-err-agree">Потрібна твоя згода</em>
 
+        <p class="co-warn" id="coPaid" hidden>За цим email або Telegram курс уже оплачено. Посилання в групу — на сторінці, що відкрилася після оплати. Загубила його? Напиши нам: <a href="mailto:ekzotychniy.spokiy@gmail.com">ekzotychniy.spokiy@gmail.com</a>. Якщо купуєш ще раз (напр., у подарунок) — натисни «Оплатити» ще раз.</p>
         <button class="btn co-pay" type="submit"><span class="co-pay-label">Оплатити 449 грн</span> <span class="arrow">→</span></button>
         <p class="co-secure">🔒 Картка, Apple Pay чи Google Pay — на захищеній сторінці WayForPay</p>
       </form>
@@ -1260,6 +1264,7 @@
         <h2 id="coDoneTitle">Дякую, <em id="coName">мила</em>!</h2>
         <p id="coDoneText">Зараз відкриється сторінка оплати. Після оплати доступ прийде в Telegram.</p>
         <p class="co-demo" id="coDemo" hidden>Прототип: платіжний сервіс ще не підключено, тому оплата не відбулася.</p>
+        <a class="btn" id="coJoin" href="#" target="_blank" rel="noopener" hidden>Перейти в групу курсу <span class="arrow">→</span></a>
         <button class="btn" type="button" id="coRetry" hidden>Спробувати ще раз <span class="arrow">→</span></button>
         <button class="btn btn-ghost" type="button" data-co-close>Повернутися на сайт</button>
       </div>
@@ -1509,6 +1514,7 @@
   coForm.addEventListener('input', e => {
     const field = e.target.closest('.co-field'); if (field) field.classList.remove('bad');
     if (e.target.name === 'agree') coForm.classList.remove('bad-agree');
+    if (e.target.name === 'email' || e.target.name === 'telegram') document.getElementById('coPaid').hidden = true;
   });
 
   // Оплата: сервер (/api/checkout) створює замовлення і підписану форму WayForPay → відправляємо її.
@@ -1519,6 +1525,7 @@
       res = await fetch('/api/checkout', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(order) });
     } catch { return { error: true }; }
     if (res.status === 503) { console.info('[checkout] demo order', order); return { demo: true }; }
+    if (res.status === 409) return { alreadyPaid: true };
     if (!res.ok) return { error: true };
     const { action, fields } = await res.json();
     try { sessionStorage.setItem('coName', order.name); } catch {}
@@ -1534,29 +1541,53 @@
     return { redirected: true };
   }
 
-  // Повернення зі сторінки оплати: /?payment=success|pending|fail
+  // Повернення зі сторінки оплати: /?payment=success|pending|fail&order=EC-…
   const PAY_RESULT = {
-    success: ['Дякую, <em id="coName">мила</em>!', 'Оплата пройшла. Доступ до уроків прийде в Telegram найближчим часом.'],
-    pending: ['Майже готово', 'Оплата обробляється. Щойно банк її підтвердить, доступ прийде в Telegram.'],
+    success: ['Дякую, <em id="coName">мила</em>!', 'Оплата пройшла. Натисни кнопку нижче, щоб приєднатися до закритої групи з уроками. Посилання одноразове — лише для тебе.'],
+    pending: ['Майже готово', 'Оплата обробляється. Щойно банк її підтвердить, тут з’явиться посилання в групу з уроками.'],
     fail: ['Оплата не пройшла', 'Кошти не списано. Спробуй ще раз або скористайся іншою карткою.']
   };
-  function showPaymentResult(kind) {
+  const NO_LINK_TEXT = 'Оплата пройшла. Посилання в групу з уроками надішлемо тобі в Telegram найближчим часом.';
+  function showPaymentResult(kind, name) {
     openCheckout();
     coForm.hidden = true; coDone.hidden = false;
     document.getElementById('coDoneTitle').innerHTML = PAY_RESULT[kind][0];
     document.getElementById('coDoneText').textContent = PAY_RESULT[kind][1];
     document.getElementById('coDemo').hidden = true;
     document.getElementById('coRetry').hidden = kind !== 'fail';
-    let name = null;
-    try { name = sessionStorage.getItem('coName'); } catch {}
+    document.getElementById('coJoin').hidden = true;
+    if (!name) try { name = sessionStorage.getItem('coName'); } catch {}
     const nameEl = document.getElementById('coName');
     if (nameEl && name) nameEl.textContent = name;
   }
+  // Посилання створюється, коли WayForPay підтвердить оплату — буває, на кілька секунд пізніше
+  // за повернення покупця, тож питаємо сервер ще кілька разів.
+  async function loadOrder(ref, kind) {
+    for (let i = 0; i < 15; i++) {
+      let o = null;
+      try { const r = await fetch('/api/order/' + encodeURIComponent(ref)); if (r.ok) o = await r.json(); } catch {}
+      if (o) {
+        if (o.result !== kind) showPaymentResult(kind = o.result, o.name);
+        if (o.inviteLink) {
+          const join = document.getElementById('coJoin');
+          join.href = o.inviteLink; join.hidden = false;
+          return;
+        }
+        if (o.result === 'fail') return;
+      }
+      await new Promise(r => setTimeout(r, 2000));
+    }
+    if (kind === 'success') document.getElementById('coDoneText').textContent = NO_LINK_TEXT;
+  }
   document.getElementById('coRetry').addEventListener('click', openCheckout);
-  const payResult = new URLSearchParams(location.search).get('payment');
+  const params = new URLSearchParams(location.search);
+  const payResult = params.get('payment'), payOrder = params.get('order');
   if (PAY_RESULT[payResult]) {
-    history.replaceState(null, '', location.pathname);
+    // номер замовлення лишаємо в адресі, щоб після оновлення сторінки посилання знову з'явилося
+    history.replaceState(null, '', location.pathname + (payOrder ? '?payment=' + payResult + '&order=' + encodeURIComponent(payOrder) : ''));
     showPaymentResult(payResult);
+    if (payOrder) loadOrder(payOrder, payResult);
+    else if (payResult === 'success') document.getElementById('coDoneText').textContent = NO_LINK_TEXT;
   }
 
   coForm.addEventListener('submit', async e => {
@@ -1566,6 +1597,7 @@
     const order = {
       product: PAYMENT.product, amount: PAYMENT.amount, currency: PAYMENT.currency,
       name: f.name.value.trim(), email: f.email.value.trim(), telegram: f.telegram.value.trim(),
+      force: !document.getElementById('coPaid').hidden, // попередження вже бачили — купують свідомо
       createdAt: new Date().toISOString()
     };
     const btn = coForm.querySelector('.co-pay');
@@ -1575,6 +1607,7 @@
     btn.disabled = false; btn.classList.remove('loading');
     btn.querySelector('.co-pay-label').textContent = 'Оплатити 449 грн';
     if (res.redirected) return;
+    if (res.alreadyPaid) { document.getElementById('coPaid').hidden = false; return; }
     if (res.error) {
       btn.querySelector('.co-pay-label').textContent = 'Не вдалося — спробувати ще раз';
       return;
