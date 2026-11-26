@@ -279,7 +279,13 @@ async function tgSetup(env, url) {
   const bot = await tg(env, 'getMe', {});
   const course = env.TG_COURSE_CHAT_ID && bot && await tg(env, 'getChatMember', { chat_id: env.TG_COURSE_CHAT_ID, user_id: bot.id });
   const admins = env.TG_CHAT_ID && await tg(env, 'getChat', { chat_id: env.TG_CHAT_ID });
+  // ?probe=-123,-100123 — які з цих чатів бачить бот (щоб знайти правильний ID групи)
+  const probe = {};
+  for (const id of (url.searchParams.get('probe') ?? '').split(',').filter(Boolean).slice(0, 6)) {
+    probe[id] = (await tg(env, 'getChat', { chat_id: id }))?.title ?? null;
+  }
   return json({
+    probe,
     webhook: Boolean(webhook), bot: bot?.username,
     courseGroup: course ? { status: course.status, canInvite: course.can_invite_users, canBan: course.can_restrict_members } : null,
     paymentsGroup: admins?.title ?? null
