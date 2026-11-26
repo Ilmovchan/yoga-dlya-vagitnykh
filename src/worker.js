@@ -2,7 +2,7 @@
 //   POST /api/checkout              → створює замовлення, повертає підписану форму WayForPay
 //   POST /pay/wayforpay/return      → WayForPay повертає сюди покупця після оплати
 //   POST /api/wayforpay/callback    → WayForPay підтверджує оплату (server-to-server)
-// Налаштування: vars WFP_MERCHANT, WFP_DOMAIN?, ENV_LABEL?, PRICE?; secrets WFP_SECRET, TG_BOT_TOKEN?, TG_CHAT_ID?, SITE_LOCK?; KV ORDERS.
+// Налаштування: vars WFP_MERCHANT, WFP_DOMAIN?, ENV_LABEL?, PRICE?; vars TG_CHAT_ID?; secrets WFP_SECRET, TG_BOT_TOKEN?, SITE_LOCK?; KV ORDERS.
 import { createHmac } from 'node:crypto';
 
 const PRODUCT = { name: 'Йога для вагітних — онлайн-курс', price: 449, currency: 'UAH' };
