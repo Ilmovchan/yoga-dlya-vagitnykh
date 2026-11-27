@@ -6,8 +6,8 @@
 //   POST /api/tg/webhook            → Telegram повідомляє, хто увійшов у групу курсу за посиланням
 //   POST /api/tg/setup              → реєструє вебхук у Telegram і перевіряє права бота
 //   cron щодня                      → видаляє з групи тих, у кого закінчився рік доступу
-// Налаштування: vars WFP_MERCHANT, WFP_DOMAIN?, ENV_LABEL?, PRICE?, TG_CHAT_ID?, TG_COURSE_CHAT_ID?;
-//   secrets WFP_SECRET, TG_BOT_TOKEN?, SITE_LOCK?; KV ORDERS.
+// Налаштування: vars WFP_MERCHANT, WFP_DOMAIN?, ENV_LABEL?, PRICE?, TG_CHAT_ID?, TG_COURSE_CHAT_ID?,
+//   EMAIL_FROM?, EMAIL_REPLY_TO?; secrets WFP_SECRET, TG_BOT_TOKEN?, RESEND_API_KEY?, SITE_LOCK?; KV ORDERS.
 import { createHmac } from 'node:crypto';
 
 const PRODUCT = { name: 'Йога для вагітних — онлайн-курс', price: 449, currency: 'UAH' };
@@ -223,6 +223,7 @@ async function callback(req, env) {
     const keys = paidKeys(order.email ?? d.email, order.telegram);
     const repeat = (await Promise.all(keys.map(k => env.ORDERS?.get(k)))).find(ref => ref && ref !== d.orderReference);
     await Promise.all(keys.map(k => env.ORDERS?.put(k, d.orderReference, { expirationTtl: DAY * ACCESS_DAYS })));
+    order.emailSent = await sendInviteEmail(env, order, order.email ?? d.email);
     await notifyTelegram(env, order, d, repeat);
   }
   await env.ORDERS?.put(d.orderReference, JSON.stringify(order), { expirationTtl: ORDER_TTL });
@@ -246,8 +247,48 @@ async function notifyTelegram(env, order, d, repeat) {
     `Email: ${order.email ?? d.email ?? '—'}`,
     d.phone ? `Телефон: ${d.phone}` : null,
     `Замовлення: ${d.orderReference}`,
-    order.inviteLink ? `Посилання в групу: ${order.inviteLink}` : env.TG_COURSE_CHAT_ID ? '❗️ Не вдалося створити посилання в групу — додайте людину вручну' : null
+    order.inviteLink ? `Посилання в групу: ${order.inviteLink}` : env.TG_COURSE_CHAT_ID ? '❗️ Не вдалося створити посилання в групу — додайте людину вручну' : null,
+    env.RESEND_API_KEY ? (order.emailSent ? '📧 Лист із посиланням надіслано' : '❗️ Лист покупцю не надіслано — перешліть посилання вручну') : null
   ]);
+}
+
+const escapeHtml = v => String(v ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
+
+// Лист покупцю з особистим посиланням — щоб воно не загубилось, якщо закрити сторінку оплати
+async function sendInviteEmail(env, order, to) {
+  if (!env.RESEND_API_KEY || !to) return false;
+  const name = escapeHtml(order.name), link = order.inviteLink;
+  const until = new Date(new Date(order.paidAt).getTime() + DAY * 1000 * ACCESS_DAYS).toLocaleDateString('uk-UA', { timeZone: 'Europe/Kyiv' });
+  const body = link
+    ? `<p>Щоб увійти в закриту Telegram-групу курсу, натисніть кнопку:</p>
+<p style="margin:24px 0"><a href="${link}" style="background:#8a5a6e;color:#fff;padding:12px 24px;border-radius:24px;text-decoration:none;display:inline-block">Увійти в групу курсу</a></p>
+<p style="font-size:14px;color:#7a6070">Посилання особисте й одноразове: за ним може увійти лише одна людина, тож не пересилайте його. Доступ до курсу — до ${until}.</p>`
+    : `<p>Ми додамо вас до закритої Telegram-групи курсу найближчим часом і напишемо в Telegram. Доступ до курсу — рік з дня оплати.</p>`;
+  try {
+    const res = await fetch('https://api.resend.com/emails', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${env.RESEND_API_KEY}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        from: env.EMAIL_FROM || 'Екзотичний спокій <hello@exoticcalm.com.ua>',
+        to: [to],
+        reply_to: env.EMAIL_REPLY_TO || undefined,
+        subject: `${env.ENV_LABEL ? `[${env.ENV_LABEL}] ` : ''}Ваш доступ до курсу «Йога для вагітних»`,
+        html: `<div style="font:16px/1.5 Georgia,serif;color:#4a2b37;max-width:520px">
+<p>${name ? `${name}, дякуємо` : 'Дякуємо'} за оплату курсу «Йога для вагітних»!</p>
+${body}
+<p>Якщо виникнуть питання — просто відповідайте на цей лист.</p>
+<p>Екзотичний спокій</p></div>`,
+        text: [
+          `${order.name ? `${order.name}, дякуємо` : 'Дякуємо'} за оплату курсу «Йога для вагітних»!`,
+          link ? `Ваше особисте одноразове посилання в Telegram-групу курсу: ${link}\nНе пересилайте його. Доступ — до ${until}.`
+            : 'Ми додамо вас до Telegram-групи курсу найближчим часом. Доступ — рік з дня оплати.',
+          'Якщо виникнуть питання — просто відповідайте на цей лист.', 'Екзотичний спокій'
+        ].join('\n\n')
+      })
+    });
+    if (!res.ok) console.log('[resend]', res.status, await res.text());
+    return res.ok;
+  } catch (e) { console.log('[resend error]', e); return false; }
 }
 
 async function sendToAdmins(env, lines) {
