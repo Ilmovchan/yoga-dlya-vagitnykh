@@ -11,16 +11,14 @@
     "directory": "./",
     "binding": "ASSETS",
     "not_found_handling": "404-page",
-    // Поки сайт закритий (secret SITE_LOCK), воркер має бачити кожен запит, а не лише API
-    "run_worker_first": true
+    // Якщо знову закрити сайт (secret SITE_LOCK), тут має бути true — щоб воркер бачив кожен запит
+    "run_worker_first": ["/api/*", "/pay/*", "/v/*"]
   },
   "vars": {
     "WFP_MERCHANT": "education_confilcts_orgm_org_ua",
     "WFP_DOMAIN": "exoticcalm.com.ua",
     "TG_CHAT_ID": "-1006091362079", // група «оплати» — сюди бот шле сповіщення
-    "TG_COURSE_CHAT_ID": "-1004374366637", // група курсу — сюди бот дає особисті посилання
-    // Тимчасово: тестова оплата 30 грн. Прибрати перед запуском — повернеться ціна з worker.js
-    "PRICE": "30"
+    "TG_COURSE_CHAT_ID": "-1004374366637" // група курсу — сюди бот дає особисті посилання
   },
   "kv_namespaces": [{ "binding": "ORDERS", "id": "b5b3f877bacd4d8cb1fd9e353c2aa618" }],
   // Щодня о 10:00 за Києвом (08:00 UTC) прибираємо з групи курсу тих, у кого минув рік доступу

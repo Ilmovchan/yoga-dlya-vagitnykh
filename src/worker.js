@@ -4,10 +4,10 @@
 //   POST /api/wayforpay/callback    → WayForPay підтверджує оплату (server-to-server)
 //   GET  /api/order/<ref>           → статус замовлення і особисте посилання в групу курсу
 //   POST /api/tg/webhook            → Telegram повідомляє, хто увійшов у групу курсу за посиланням; прибирає службові повідомлення
-//   POST /api/tg/setup              → реєструє вебхук у Telegram і перевіряє права бота
+//   POST /api/tg/setup?key=<ADMIN_KEY> → реєструє вебхук у Telegram і перевіряє права бота
 //   cron щодня                      → видаляє з групи тих, у кого закінчився рік доступу
 // Налаштування: vars WFP_MERCHANT, WFP_DOMAIN?, ENV_LABEL?, PRICE?, TG_CHAT_ID?, TG_COURSE_CHAT_ID?,
-//   EMAIL_FROM?, EMAIL_REPLY_TO?; secrets WFP_SECRET, TG_BOT_TOKEN?, RESEND_API_KEY?, SITE_LOCK?; KV ORDERS.
+//   EMAIL_FROM?, EMAIL_REPLY_TO?; secrets WFP_SECRET, TG_BOT_TOKEN?, RESEND_API_KEY?, ADMIN_KEY?, SITE_LOCK?; KV ORDERS.
 import { createHmac } from 'node:crypto';
 
 const PRODUCT = { name: 'Йога для вагітних — онлайн-курс', price: 449, currency: 'UAH' };
@@ -313,6 +313,7 @@ async function tg(env, method, params) {
 const webhookSecret = env => createHmac('sha256', env.TG_BOT_TOKEN).update('webhook').digest('hex');
 
 async function tgSetup(env, url) {
+  if (!env.ADMIN_KEY || url.searchParams.get('key') !== env.ADMIN_KEY) return json({ error: 'forbidden' }, 403);
   if (!env.TG_BOT_TOKEN) return json({ error: 'no_bot_token' }, 503);
   const webhook = await tg(env, 'setWebhook', {
     url: `${url.origin}/api/tg/webhook`, secret_token: webhookSecret(env), allowed_updates: ['chat_member', 'message']
@@ -320,16 +321,11 @@ async function tgSetup(env, url) {
   const bot = await tg(env, 'getMe', {});
   const course = env.TG_COURSE_CHAT_ID && bot && await tg(env, 'getChatMember', { chat_id: env.TG_COURSE_CHAT_ID, user_id: bot.id });
   const admins = env.TG_CHAT_ID && await tg(env, 'getChat', { chat_id: env.TG_CHAT_ID });
-  // ?probe=-123,-100123 — які з цих чатів бачить бот (щоб знайти правильний ID групи)
-  const probe = {};
-  for (const id of (url.searchParams.get('probe') ?? '').split(',').filter(Boolean).slice(0, 6)) {
-    probe[id] = (await tg(env, 'getChat', { chat_id: id }))?.title ?? null;
-  }
   // ?email=адреса — тестовий лист із фейковим посиланням, щоб перевірити Resend
   const testEmail = url.searchParams.get('email');
   const email = testEmail ? await sendInviteEmail(env, { name: 'Тест', paidAt: new Date().toISOString(), inviteLink: 'https://t.me/+test' }, testEmail) : undefined;
   return json({
-    probe, email,
+    email,
     webhook: Boolean(webhook), bot: bot?.username,
     courseGroup: course ? { status: course.status, canInvite: course.can_invite_users, canBan: course.can_restrict_members, canDelete: course.can_delete_messages } : null,
     paymentsGroup: admins?.title ?? null
