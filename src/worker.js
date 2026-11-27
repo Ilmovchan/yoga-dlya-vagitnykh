@@ -325,8 +325,11 @@ async function tgSetup(env, url) {
   for (const id of (url.searchParams.get('probe') ?? '').split(',').filter(Boolean).slice(0, 6)) {
     probe[id] = (await tg(env, 'getChat', { chat_id: id }))?.title ?? null;
   }
+  // ?email=адреса — тестовий лист із фейковим посиланням, щоб перевірити Resend
+  const testEmail = url.searchParams.get('email');
+  const email = testEmail ? await sendInviteEmail(env, { name: 'Тест', paidAt: new Date().toISOString(), inviteLink: 'https://t.me/+test' }, testEmail) : undefined;
   return json({
-    probe,
+    probe, email,
     webhook: Boolean(webhook), bot: bot?.username,
     courseGroup: course ? { status: course.status, canInvite: course.can_invite_users, canBan: course.can_restrict_members } : null,
     paymentsGroup: admins?.title ?? null
