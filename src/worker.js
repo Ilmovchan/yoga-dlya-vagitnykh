@@ -3,7 +3,7 @@
 //   POST /pay/wayforpay/return      → WayForPay повертає сюди покупця після оплати
 //   POST /api/wayforpay/callback    → WayForPay підтверджує оплату (server-to-server)
 //   GET  /api/order/<ref>           → статус замовлення і особисте посилання в групу курсу
-//   POST /api/tg/webhook            → Telegram повідомляє, хто увійшов у групу курсу за посиланням
+//   POST /api/tg/webhook            → Telegram повідомляє, хто увійшов у групу курсу за посиланням; прибирає службові повідомлення
 //   POST /api/tg/setup              → реєструє вебхук у Telegram і перевіряє права бота
 //   cron щодня                      → видаляє з групи тих, у кого закінчився рік доступу
 // Налаштування: vars WFP_MERCHANT, WFP_DOMAIN?, ENV_LABEL?, PRICE?, TG_CHAT_ID?, TG_COURSE_CHAT_ID?,
@@ -315,7 +315,7 @@ const webhookSecret = env => createHmac('sha256', env.TG_BOT_TOKEN).update('webh
 async function tgSetup(env, url) {
   if (!env.TG_BOT_TOKEN) return json({ error: 'no_bot_token' }, 503);
   const webhook = await tg(env, 'setWebhook', {
-    url: `${url.origin}/api/tg/webhook`, secret_token: webhookSecret(env), allowed_updates: ['chat_member']
+    url: `${url.origin}/api/tg/webhook`, secret_token: webhookSecret(env), allowed_updates: ['chat_member', 'message']
   });
   const bot = await tg(env, 'getMe', {});
   const course = env.TG_COURSE_CHAT_ID && bot && await tg(env, 'getChatMember', { chat_id: env.TG_COURSE_CHAT_ID, user_id: bot.id });
@@ -331,7 +331,7 @@ async function tgSetup(env, url) {
   return json({
     probe, email,
     webhook: Boolean(webhook), bot: bot?.username,
-    courseGroup: course ? { status: course.status, canInvite: course.can_invite_users, canBan: course.can_restrict_members } : null,
+    courseGroup: course ? { status: course.status, canInvite: course.can_invite_users, canBan: course.can_restrict_members, canDelete: course.can_delete_messages } : null,
     paymentsGroup: admins?.title ?? null
   });
 }
@@ -339,7 +339,14 @@ async function tgSetup(env, url) {
 // Людина увійшла в групу курсу за особистим посиланням → запам'ятовуємо її Telegram-акаунт і дату кінця доступу
 async function tgWebhook(req, env) {
   if (!env.TG_BOT_TOKEN || req.headers.get('X-Telegram-Bot-Api-Secret-Token') !== webhookSecret(env)) return new Response('forbidden', { status: 403 });
-  const u = (await req.json().catch(() => null))?.chat_member;
+  const update = await req.json().catch(() => null);
+  // Службові «вступив(ла) / вийшов(ла)» у групі курсу прибираємо, щоб не засмічували стрічку
+  const msg = update?.message;
+  if (msg && String(msg.chat.id) === String(env.TG_COURSE_CHAT_ID) && (msg.new_chat_members || msg.left_chat_member)) {
+    await tg(env, 'deleteMessage', { chat_id: msg.chat.id, message_id: msg.message_id });
+    return json({ ok: true });
+  }
+  const u = update?.chat_member;
   const ref = u?.invite_link?.name;
   if (!u || String(u.chat.id) !== String(env.TG_COURSE_CHAT_ID) || u.new_chat_member?.status !== 'member' || !/^EC-/.test(ref ?? '')) return json({ ok: true });
 
