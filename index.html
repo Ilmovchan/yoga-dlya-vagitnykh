@@ -3,9 +3,17 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<!-- Meta Pixel Code (лише на проді: тестові оплати з dev не мають потрапляти в рекламну статистику) -->
+<!-- Google tag (gtag.js) -->
+<script async src="https://www.googletagmanager.com/gtag/js?id=G-91LY9S5BKV"></script>
 <script>
-if (/^(www\.)?exoticcalm\.com\.ua$/.test(location.hostname)) {
+  window.dataLayer = window.dataLayer || [];
+  function gtag(){dataLayer.push(arguments);}
+  gtag('js', new Date());
+
+  gtag('config', 'G-91LY9S5BKV');
+</script>
+<!-- Meta Pixel Code -->
+<script>
 !function(f,b,e,v,n,t,s)
 {if(f.fbq)return;n=f.fbq=function(){n.callMethod?
 n.callMethod.apply(n,arguments):n.queue.push(arguments)};
@@ -16,7 +24,6 @@ s.parentNode.insertBefore(t,s)}(window, document,'script',
 'https://connect.facebook.net/en_US/fbevents.js');
 fbq('init', '1758997272031537');
 fbq('track', 'PageView');
-}
 </script>
 <noscript><img height="1" width="1" style="display:none"
 src="https://www.facebook.com/tr?id=1758997272031537&ev=PageView&noscript=1"
@@ -1297,9 +1304,11 @@ src="https://www.facebook.com/tr?id=1758997272031537&ev=PageView&noscript=1"
   // Ціна для оплати задається на сервері (src/worker.js); тут — лише для відображення
   const PAYMENT = { amount: 449, currency: 'UAH', product: 'Йога для вагітних — онлайн-курс' };
 
-  // Meta Pixel: події для реклами. Пікселя немає (dev, блокувальник реклами) — просто нічого не робимо.
+  // Meta Pixel: події для реклами — лише на проді, щоб тестові оплати з dev не потрапили в рекламну статистику.
+  // Пікселя немає (блокувальник реклами) — просто нічого не робимо.
+  const IS_PROD = /^(www\.)?exoticcalm\.com\.ua$/.test(location.hostname);
   function track(event, opts) {
-    try { if (window.fbq) fbq('track', event, { value: PAYMENT.amount, currency: PAYMENT.currency }, opts); } catch {}
+    try { if (IS_PROD && window.fbq) fbq('track', event, { value: PAYMENT.amount, currency: PAYMENT.currency }, opts); } catch {}
   }
   // Purchase — один раз на замовлення, навіть якщо сторінку з результатом оновили
   function trackPurchase(ref) {
