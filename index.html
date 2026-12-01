@@ -3,6 +3,25 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- Meta Pixel Code (лише на проді: тестові оплати з dev не мають потрапляти в рекламну статистику) -->
+<script>
+if (/^(www\.)?exoticcalm\.com\.ua$/.test(location.hostname)) {
+!function(f,b,e,v,n,t,s)
+{if(f.fbq)return;n=f.fbq=function(){n.callMethod?
+n.callMethod.apply(n,arguments):n.queue.push(arguments)};
+if(!f._fbq)f._fbq=n;n.push=n;n.loaded=!0;n.version='2.0';
+n.queue=[];t=b.createElement(e);t.async=!0;
+t.src=v;s=b.getElementsByTagName(e)[0];
+s.parentNode.insertBefore(t,s)}(window, document,'script',
+'https://connect.facebook.net/en_US/fbevents.js');
+fbq('init', '1758997272031537');
+fbq('track', 'PageView');
+}
+</script>
+<noscript><img height="1" width="1" style="display:none"
+src="https://www.facebook.com/tr?id=1758997272031537&ev=PageView&noscript=1"
+/></noscript>
+<!-- End Meta Pixel Code -->
 <title>Йога для вагітних — онлайн-курс Анни Василіогло</title>
 <meta name="description" content="6 відеотренувань для дбайливої підготовки до пологів. У своєму темпі, вдома, з увагою до себе.">
 <meta property="og:title" content="Йога для вагітних — онлайн-курс Анни Василіогло">
@@ -1278,6 +1297,17 @@
   // Ціна для оплати задається на сервері (src/worker.js); тут — лише для відображення
   const PAYMENT = { amount: 449, currency: 'UAH', product: 'Йога для вагітних — онлайн-курс' };
 
+  // Meta Pixel: події для реклами. Пікселя немає (dev, блокувальник реклами) — просто нічого не робимо.
+  function track(event, opts) {
+    try { if (window.fbq) fbq('track', event, { value: PAYMENT.amount, currency: PAYMENT.currency }, opts); } catch {}
+  }
+  // Purchase — один раз на замовлення, навіть якщо сторінку з результатом оновили
+  function trackPurchase(ref) {
+    const key = 'fbPurchase:' + ref;
+    try { if (localStorage.getItem(key)) return; localStorage.setItem(key, '1'); } catch {}
+    track('Purchase', { eventID: ref });
+  }
+
   // Always open at the top on reload: drop #section from the URL, no scroll restoration
   if ('scrollRestoration' in history) history.scrollRestoration = 'manual';
   if (location.hash) history.replaceState(null, '', location.pathname + location.search);
@@ -1568,6 +1598,7 @@
       try { const r = await fetch('/api/order/' + encodeURIComponent(ref)); if (r.ok) o = await r.json(); } catch {}
       if (o) {
         if (o.result !== kind) showPaymentResult(kind = o.result, o.name);
+        if (o.result === 'success') trackPurchase(ref);
         if (o.inviteLink) {
           const join = document.getElementById('coJoin');
           join.href = o.inviteLink; join.hidden = false;
@@ -1593,6 +1624,7 @@
   coForm.addEventListener('submit', async e => {
     e.preventDefault();
     if (!validate()) return;
+    track('InitiateCheckout');
     const f = coForm.elements;
     const order = {
       product: PAYMENT.product, amount: PAYMENT.amount, currency: PAYMENT.currency,
