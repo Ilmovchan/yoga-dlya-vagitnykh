@@ -1320,6 +1320,7 @@ src="https://www.facebook.com/tr?id=912593131877531&ev=PageView&noscript=1"
   // Always open at the top on reload: drop #section from the URL, no scroll restoration
   if ('scrollRestoration' in history) history.scrollRestoration = 'manual';
   if (location.hash) history.replaceState(null, '', location.pathname + location.search);
+  if (location.search === '?checkout') history.replaceState(null, '', location.pathname); // оновили сторінку з відкритою формою
   scrollTo(0, 0);
   // In-page links scroll smoothly without writing #hash into the address bar
   document.addEventListener('click', e => {
@@ -1519,19 +1520,25 @@ src="https://www.facebook.com/tr?id=912593131877531&ev=PageView&noscript=1"
   const checkout = document.getElementById('checkout');
   const coForm = document.getElementById('coForm'), coDone = document.getElementById('coDone');
   let coReturnFocus = null;
-  function openCheckout() {
+  // Відкрита форма = адреса /?checkout: за нею в Meta Events Manager налаштовують події; «Назад» закриває форму.
+  // Сторінку з результатом оплати (/?payment=…) не чіпаємо.
+  let coPushed = false;
+  function openCheckout(setUrl = true) {
     coReturnFocus = document.activeElement;
     coForm.hidden = false; coDone.hidden = true;
     checkout.classList.add('open'); checkout.setAttribute('aria-hidden', 'false');
     document.body.classList.add('locked');
     setTimeout(() => coForm.querySelector('input').focus({ preventScroll: true }), 450);
+    if (setUrl && !coPushed && !location.search) { history.pushState(null, '', location.pathname + '?checkout'); coPushed = true; }
   }
   function closeCheckout() {
     checkout.classList.remove('open'); checkout.setAttribute('aria-hidden', 'true');
     document.body.classList.remove('locked');
     bonus.classList.remove('open');
     if (coReturnFocus) coReturnFocus.focus({ preventScroll: true });
+    if (coPushed) { coPushed = false; history.back(); }
   }
+  addEventListener('popstate', () => { if (coPushed) { coPushed = false; closeCheckout(); } });
   document.querySelectorAll('[data-checkout]').forEach(el => el.addEventListener('click', e => {
     e.preventDefault();
     if (modal.classList.contains('open')) closeVideo();
@@ -1588,7 +1595,7 @@ src="https://www.facebook.com/tr?id=912593131877531&ev=PageView&noscript=1"
   };
   const NO_LINK_TEXT = 'Оплата пройшла. Посилання в групу з уроками надішлемо тобі в Telegram найближчим часом.';
   function showPaymentResult(kind, name) {
-    openCheckout();
+    openCheckout(false);
     coForm.hidden = true; coDone.hidden = false;
     document.getElementById('coDoneTitle').innerHTML = PAY_RESULT[kind][0];
     document.getElementById('coDoneText').textContent = PAY_RESULT[kind][1];
