@@ -1316,6 +1316,38 @@ src="https://www.facebook.com/tr?id=912593131877531&ev=PageView&noscript=1"
     try { if (localStorage.getItem(key)) return; localStorage.setItem(key, '1'); } catch {}
     track('Purchase', { eventID: ref });
   }
+  // Кожна кнопка → своя подія в Meta Pixel (Events Manager, без налаштувань) і Google Analytics.
+  // button — напис кнопки, place — блок сторінки, де її натиснули.
+  const CLICK_EVENTS = [
+    ['[data-checkout]', 'ClickBuy'],
+    ['[data-co-close]', 'CloseCheckout'],
+    ['#coRetry', 'RetryPayment'],
+    ['#coJoin', 'JoinCourseGroup'],
+    ['[data-open-video]', 'WatchWelcomeVideo'],
+    ['.lv-badge', 'WatchLessonFragment'],
+    ['#breathBtn', 'BreathExercise'],
+    ['#deck, #affBtn', 'AffirmationCard'],
+    ['#bonus', 'BonusGift'],
+    ['details > summary', 'FAQ'],
+    ['.nav a, a.brand', 'Menu'],
+    ['a[href^="tel:"], a[href^="mailto:"]', 'Contact'] // стандартна подія Meta
+  ];
+  document.addEventListener('click', e => {
+    for (const [sel, name] of CLICK_EVENTS) {
+      const el = e.target.closest(sel);
+      if (!el) continue;
+      if (name === 'FAQ' && el.parentElement.open) return; // рахуємо лише відкриття питання
+      const params = {
+        button: (el.getAttribute('aria-label') || el.textContent).replace(/[→↻◦+×]/g, '').replace(/\s+/g, ' ').trim().slice(0, 80),
+        place: el.closest('[id]')?.id || ''
+      };
+      try {
+        if (IS_PROD && window.fbq) fbq(name === 'Contact' ? 'track' : 'trackCustom', name, params);
+        if (IS_PROD && window.gtag) gtag('event', name, params);
+      } catch {}
+      return;
+    }
+  }, true);
 
   // Always open at the top on reload: drop #section from the URL, no scroll restoration
   if ('scrollRestoration' in history) history.scrollRestoration = 'manual';
